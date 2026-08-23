@@ -11,7 +11,7 @@ project, not presentation flows.
 <dependency>
   <groupId>com.korrali</groupId>
   <artifactId>eudi-rp-spring-boot-starter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.1</version>
 </dependency>
 ```
 
@@ -100,9 +100,9 @@ mvn -pl eudi-rp-core,eudi-rp-spring-boot-starter,eudi-rp-mock-wallet,eudi-rp-dem
 java -jar eudi-rp-demo/target/eudi-rp-demo.jar
 ```
 
-Then open `http://localhost:8080`. See `eudi-rp-demo/README.md` for details. **A live-hosted demo
-at a public URL does not exist yet** — deploying one is a remaining step, not something this build
-could complete without real infrastructure access.
+Then open `http://localhost:8080`. See `eudi-rp-demo/README.md` for details. A live-hosted demo is
+also running at [eudirp.korrali.com](https://eudirp.korrali.com), in real-wallet mode against the
+OpenID Foundation conformance suite (see `eudi-rp-demo/README.md`'s "Real wallet mode" section).
 
 ## Honest limitations
 
@@ -128,10 +128,6 @@ could complete without real infrastructure access.
 - **An open versioning discrepancy in DESIGN.md §0** (an ARF tag dated 2024 vs. a 2026 primary
   source citing an earlier-numbered version) was flagged, not resolved, before this code was
   written. Section numbers cited in code comments should be treated as high-confidence, not final.
-- **Not published to Maven Central yet.** The POM has a `release` profile wired up (sources jar,
-  javadoc jar, GPG signing, Central Portal publishing), but actually running it needs a real GPG
-  key, a Central Portal account, and DNS TXT verification of the `com.korrali` namespace on
-  korrali.com — none of which happened as part of this build.
 
 ## Maintenance scope
 
