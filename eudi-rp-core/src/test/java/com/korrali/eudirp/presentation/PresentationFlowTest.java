@@ -141,10 +141,11 @@ class PresentationFlowTest {
         RSAPrivateKey issuerPrivateKey = (RSAPrivateKey) issuerCa.privateKey();
         RSAPublicKey issuerPublicKey = (RSAPublicKey) issuerCa.certificate().getPublicKey();
 
-        String presentation = TestSdJwtVc.build(issuerPrivateKey, "https://issuer.example.org",
+        String presentation = TestSdJwtVc.buildWithKeyBinding(issuerPrivateKey, "https://issuer.example.org",
                 "https://credentials.example.com/identity_credential",
                 List.of(new TestSdJwtVc.ClaimToDisclose("given_name", "Ada"),
-                        new TestSdJwtVc.ClaimToDisclose("family_name", "Lovelace")));
+                        new TestSdJwtVc.ClaimToDisclose("family_name", "Lovelace")),
+                TestSdJwtVc.newHolderKey(), signed.nonce(), signed.clientId(), Instant.now());
 
         AuthorizationResponse response = AuthorizationResponse.fromDirectPostForm(
                 "{\"my_credential\":[\"" + presentation + "\"]}", "abc123");
@@ -211,9 +212,10 @@ class PresentationFlowTest {
         // Simulate the wallet: it only ever sees the PUBLIC half of the key (from client_metadata),
         // never the private key our RP holds server-side.
         TestCertificates.IssuedCertificate issuerCa = TestCertificates.selfSignedCa("Test Credential Issuer");
-        String presentation = TestSdJwtVc.build((RSAPrivateKey) issuerCa.privateKey(), "https://issuer.example.org",
+        String presentation = TestSdJwtVc.buildWithKeyBinding((RSAPrivateKey) issuerCa.privateKey(), "https://issuer.example.org",
                 "https://credentials.example.com/identity_credential",
-                List.of(new TestSdJwtVc.ClaimToDisclose("given_name", "Ada")));
+                List.of(new TestSdJwtVc.ClaimToDisclose("given_name", "Ada")),
+                TestSdJwtVc.newHolderKey(), signed.nonce(), signed.clientId(), Instant.now());
 
         ECKey walletSideEncryptionKey = signed.responseEncryptionKey().toPublicJWK();
         JWEHeader jweHeader = new JWEHeader.Builder(JWEAlgorithm.ECDH_ES, EncryptionMethod.A128GCM)

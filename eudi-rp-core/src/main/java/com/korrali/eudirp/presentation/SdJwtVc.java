@@ -24,34 +24,47 @@ import java.util.Map;
  * undisclosed in the result. Credential-issuer trust (which key verifies the issuer-signed JWT) is
  * out of the scope DESIGN.md's Phase 0 research covered — this class hands signature verification
  * to a caller-supplied {@link com.nimbusds.jose.JWSVerifier} rather than assuming a trust source.
+ *
+ * <p>The trailing segment after the last {@code ~} is the Key Binding JWT when non-empty (IETF
+ * SD-JWT §4). It is kept separate from the disclosures, together with the exact presented
+ * {@code <Issuer-signed JWT>~<Disclosures>~} string that the KB-JWT's {@code sd_hash} covers — see
+ * {@link KeyBindingVerifier}.
  */
 public final class SdJwtVc {
 
     private final SignedJWT issuerSignedJwt;
     private final List<String> disclosures;
+    private final String keyBindingJwt;
+    private final String presentedSdJwt;
 
-    private SdJwtVc(SignedJWT issuerSignedJwt, List<String> disclosures) {
+    private SdJwtVc(SignedJWT issuerSignedJwt, List<String> disclosures, String keyBindingJwt, String presentedSdJwt) {
         this.issuerSignedJwt = issuerSignedJwt;
         this.disclosures = disclosures;
+        this.keyBindingJwt = keyBindingJwt;
+        this.presentedSdJwt = presentedSdJwt;
     }
 
     public static SdJwtVc parse(String presentation) throws PresentationVerificationException {
         String[] parts = presentation.split("~", -1);
-        if (parts.length < 1 || parts[0].isEmpty()) {
-            throw new PresentationVerificationException("Not a well-formed SD-JWT VC presentation (missing issuer-signed JWT)");
+        if (parts.length < 2 || parts[0].isEmpty()) {
+            throw new PresentationVerificationException(
+                    "Not a well-formed SD-JWT VC presentation (expected <Issuer-signed JWT>~...~[<KB-JWT>])");
         }
         try {
             SignedJWT jwt = SignedJWT.parse(parts[0]);
+            // parts[1..n-2] are disclosures; parts[n-1] is the KB-JWT if non-empty, or the empty
+            // string after the final '~' when no key binding was presented (IETF SD-JWT §4).
             List<String> disclosures = new ArrayList<>();
-            // parts[1..] are disclosures, possibly followed by a trailing empty string (no KB-JWT)
-            // or a non-empty, non-base64url-JSON-array final segment (a KB-JWT) — KB-JWT is not
-            // consumed here since verifying key binding isn't part of this v0.1 scope.
-            for (int i = 1; i < parts.length; i++) {
-                if (!parts[i].isEmpty()) {
-                    disclosures.add(parts[i]);
+            for (int i = 1; i < parts.length - 1; i++) {
+                if (parts[i].isEmpty()) {
+                    throw new PresentationVerificationException("SD-JWT VC presentation contains an empty disclosure segment");
                 }
+                disclosures.add(parts[i]);
             }
-            return new SdJwtVc(jwt, disclosures);
+            String last = parts[parts.length - 1];
+            String keyBindingJwt = last.isEmpty() ? null : last;
+            String presentedSdJwt = presentation.substring(0, presentation.lastIndexOf('~') + 1);
+            return new SdJwtVc(jwt, disclosures, keyBindingJwt, presentedSdJwt);
         } catch (ParseException e) {
             throw new PresentationVerificationException("Issuer-signed JWT segment did not parse: " + e.getMessage(), e);
         }
@@ -59,6 +72,32 @@ public final class SdJwtVc {
 
     public SignedJWT issuerSignedJwt() {
         return issuerSignedJwt;
+    }
+
+    /** The Key Binding JWT, if the holder presented one. */
+    public java.util.Optional<String> keyBindingJwt() {
+        return java.util.Optional.ofNullable(keyBindingJwt);
+    }
+
+    /** The exact {@code <Issuer-signed JWT>~<Disclosure 1>~...~<Disclosure N>~} string as presented,
+     * which is what a KB-JWT's {@code sd_hash} is computed over (IETF SD-JWT §4.3). */
+    public String presentedSdJwt() {
+        return presentedSdJwt;
+    }
+
+    /** The {@code _sd_alg} declared by the issuer, defaulting to {@code sha-256} per IETF SD-JWT. */
+    public String hashAlgorithm() throws PresentationVerificationException {
+        try {
+            Object alg = issuerSignedJwt.getJWTClaimsSet().getClaim("_sd_alg");
+            return alg != null ? alg.toString() : "sha-256";
+        } catch (ParseException e) {
+            throw new PresentationVerificationException("Failed to read issuer JWT claims: " + e.getMessage(), e);
+        }
+    }
+
+    /** Base64url digest of {@code input} using an SD-JWT hash algorithm name ({@code sha-256} etc.). */
+    static String hash(String input, String hashAlgorithm) throws PresentationVerificationException {
+        return digest(input, hashAlgorithm);
     }
 
     /** Resolves top-level disclosed claims by digest-matching against the JWT payload's {@code _sd}
@@ -83,8 +122,12 @@ public final class SdJwtVc {
                 resolved.put(entry.getKey(), entry.getValue());
             }
 
+            java.util.Set<String> seen = new java.util.HashSet<>();
             for (String disclosure : disclosures) {
                 String digest = digest(disclosure, hashAlgorithm);
+                if (!seen.add(digest)) {
+                    throw new PresentationVerificationException("The same disclosure was presented more than once");
+                }
                 if (!digestSet.contains(digest)) {
                     continue; // disclosure not referenced by this credential's _sd array — ignore
                 }

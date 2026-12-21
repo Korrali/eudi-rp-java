@@ -7,6 +7,24 @@ All notable changes to this project are documented in this file. Format follows
 
 ## [Unreleased]
 
+### Security
+- **Key binding is now verified** (IETF SD-JWT §4.3). Previously the Key Binding JWT was ignored,
+  so a copied credential could be replayed to any relying party. `PresentationResponseVerifier` now
+  checks, via the new `KeyBindingVerifier`: `typ: kb+jwt`, signature by the holder key in the
+  credential's `cnf.jwk`, `nonce` equal to the request nonce, `aud` containing the RP's `client_id`,
+  `iat` fresh (default max age 5 minutes, 60 s clock skew), and `sd_hash` over exactly the presented
+  disclosures.
+- **Credential validity period is now checked**: `exp`, `nbf` and `iat` of the issuer-signed JWT
+  (previously an expired credential was accepted).
+- **Duplicate disclosures are rejected** (IETF SD-JWT §7.1).
+
+### Changed (breaking, pre-1.0)
+- Key binding is **required by default** (`KeyBindingPolicy.REQUIRED`). Credentials issued without
+  holder binding need `KeyBindingPolicy.VERIFY_IF_PRESENT` explicitly.
+- `SdJwtVc.parse` now treats the final segment as the KB-JWT instead of as a disclosure, and rejects
+  presentations without the trailing `~`.
+- `eudi-rp-mock-wallet` now issues holder-bound credentials (`cnf.jwk`) and signs a real KB-JWT.
+
 ## [0.1.1] - 2026-08-14
 
 ### Added

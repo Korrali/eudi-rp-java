@@ -36,6 +36,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 public final class MockWallet {
 
     private final KeyPair mockIssuerKeyPair;
+    private final com.nimbusds.jose.jwk.ECKey holderKey;
     private final String mockIssuer;
     private final Map<String, Object> claimValueOverrides;
 
@@ -45,6 +46,7 @@ public final class MockWallet {
 
     public MockWallet(Map<String, Object> claimValueOverrides) {
         this.mockIssuerKeyPair = generateKeyPair();
+        this.holderKey = generateHolderKey();
         this.mockIssuer = "https://mock-issuer.eudi-rp-java.test";
         this.claimValueOverrides = claimValueOverrides;
     }
@@ -67,6 +69,11 @@ public final class MockWallet {
             JWTClaimsSet claims = request.getJWTClaimsSet();
             String responseUri = claims.getStringClaim("response_uri");
             String state = claims.getStringClaim("state");
+            String nonce = claims.getStringClaim("nonce");
+            String clientId = claims.getStringClaim("client_id");
+            if (nonce == null || clientId == null) {
+                throw new MockWalletException("Request object must carry nonce and client_id; a real wallet needs both for key binding");
+            }
 
             @SuppressWarnings("unchecked")
             Map<String, Object> dcqlQuery = (Map<String, Object>) claims.getClaim("dcql_query");
@@ -78,7 +85,7 @@ public final class MockWallet {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> credentialQueries = (List<Map<String, Object>>) dcqlQuery.get("credentials");
             for (Map<String, Object> credentialQuery : credentialQueries) {
-                vpToken.put((String) credentialQuery.get("id"), List.of(buildMockPresentation(credentialQuery)));
+                vpToken.put((String) credentialQuery.get("id"), List.of(buildMockPresentation(credentialQuery, nonce, clientId)));
             }
 
             String vpTokenJson = toJson(vpToken);
@@ -121,7 +128,7 @@ public final class MockWallet {
     }
 
     @SuppressWarnings("unchecked")
-    private String buildMockPresentation(Map<String, Object> credentialQuery) throws MockWalletException {
+    private String buildMockPresentation(Map<String, Object> credentialQuery, String nonce, String clientId) throws MockWalletException {
         String format = (String) credentialQuery.get("format");
         if (!"dc+sd-jwt".equals(format)) {
             throw new MockWalletException("Mock wallet only supports dc+sd-jwt; requested format was " + format);
@@ -154,6 +161,7 @@ public final class MockWallet {
                     .claim("vct", vct)
                     .claim("_sd_alg", "sha-256")
                     .claim("_sd", digests)
+                    .claim("cnf", Map.of("jwk", holderKey.toPublicJWK().toJSONObject()))
                     .build();
             JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).build();
             SignedJWT jwt = new SignedJWT(header, claimsSet);
@@ -164,7 +172,19 @@ public final class MockWallet {
                 presentation.append('~').append(disclosure);
             }
             presentation.append('~');
-            return presentation.toString();
+            // Key Binding JWT (IETF SD-JWT §4.3): proves possession of the holder key, bound to this
+            // RP (aud = client_id) and this request (nonce), over exactly what is being presented.
+            String presentedSdJwt = presentation.toString();
+            JWTClaimsSet kbClaims = new JWTClaimsSet.Builder()
+                    .issueTime(new java.util.Date())
+                    .audience(clientId)
+                    .claim("nonce", nonce)
+                    .claim("sd_hash", sha256(presentedSdJwt))
+                    .build();
+            SignedJWT kb = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256)
+                    .type(new JOSEObjectType("kb+jwt")).build(), kbClaims);
+            kb.sign(new com.nimbusds.jose.crypto.ECDSASigner(holderKey));
+            return presentedSdJwt + kb.serialize();
         } catch (Exception e) {
             throw new MockWalletException("Failed to build mock presentation: " + e.getMessage(), e);
         }
@@ -228,6 +248,14 @@ public final class MockWallet {
             KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
             generator.initialize(2048);
             return generator.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static com.nimbusds.jose.jwk.ECKey generateHolderKey() {
+        try {
+            return new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256).generate();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
